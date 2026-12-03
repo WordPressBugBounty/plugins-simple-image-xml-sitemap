@@ -3,11 +3,15 @@
  * Plugin Name: Simple Image XML Sitemap
  * Description: The Simple Image XML Sitemap plugin will generate an XML Sitemap for all images. Open the <a href="tools.php?page=simple-xml-image-sitemap">Tools</a> page to create your image sitemap.
  * Author: blapps
- * Version: 3.5
- * Tested up to: 6.6
+ * Version: 3.6
+ * Tested up to: 7.2
  * Text Domain: simple-xml-image-sitemap
  * Domain Path: /languages
 */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
 
 function sixs_load_plugin_textdomain()
 {
@@ -33,14 +37,33 @@ function sixs_image_sitemap_page()
 
 function sixs_seo_plugin_check()
 {
-    $pluginList = get_option('active_plugins');
-    $plugin = 'simple-seo-criteria-check/simple-seo-criteria-check.php';
-    if (in_array($plugin, $pluginList)) {
-        return 1;
+    if (!function_exists('is_plugin_active')) {
+        require_once ABSPATH . 'wp-admin/includes/plugin.php';
     }
-    return 0;
+
+    return is_plugin_active('simple-seo-criteria-check/simple-seo-criteria-check.php') ? 1 : 0;
 }
 
+
+/**
+ * Name of an active SEO plugin that already adds images to its own sitemap ('' if none).
+ */
+function sixs_active_seo_plugin()
+{
+    if (defined('RANK_MATH_VERSION') || class_exists('RankMath')) {
+        return 'Rank Math';
+    }
+
+    if (defined('WPSEO_VERSION')) {
+        return 'Yoast SEO';
+    }
+
+    if (defined('AIOSEO_VERSION') || function_exists('aioseo')) {
+        return 'All in One SEO';
+    }
+
+    return '';
+}
 
 function sixs_plugin_action_links($links, $file)
 {
@@ -53,21 +76,11 @@ function sixs_plugin_action_links($links, $file)
 
 add_filter('plugin_action_links', 'sixs_plugin_action_links', 10, 2);
 
-require('sixs_functions.php');
+require_once dirname(__FILE__) . '/sixs_functions.php';
 
-function sixs_is_file_writable($filename)
+function sixs_sitemap_path()
 {
-    if (!is_writable($filename)) {
-        if (!@chmod($filename, 0666)) {
-            $dirname = dirname($filename);
-            if (!is_writable($dirname)) {
-                if (!@chmod($dirname, 0666)) {
-                    return false;
-                }
-            }
-        }
-    }
-    return true;
+    return ABSPATH . 'sitemap-images.xml';
 }
 
 function sixs_escape_xml_entities($xml)
@@ -79,12 +92,113 @@ function sixs_escape_xml_entities($xml)
     );
 }
 
+/**
+ * Fields that can be used as image caption / title.
+ * Note: for attachments "content" and "description" are the same field (post_content).
+ */
+function sixs_field_choices()
+{
+    return array('excerpt', 'content', 'title', 'alt_tag', 'description');
+}
+
+/**
+ * Returns the selected field of a "choice" option (stored as array by the settings form),
+ * or $fallback if nothing valid is stored.
+ */
+function sixs_get_choice($option_name, $fallback)
+{
+    $value = get_option($option_name);
+
+    if (is_array($value)) {
+        $value = reset($value);
+    }
+
+    return (is_string($value) && in_array($value, sixs_field_choices(), true)) ? $value : $fallback;
+}
+
+/**
+ * Parent post types whose images are listed in the sitemap.
+ */
+function sixs_get_post_types()
+{
+    $types = get_option('sixs_posttypes_option_name');
+    $types = is_array($types) ? array_diff(array_filter($types), array('attachment')) : array();
+
+    return $types ? array_values($types) : array('post', 'page');
+}
+
+/**
+ * Plain text value of an attachment field, ready to be escaped for XML.
+ */
+function sixs_attachment_text($attachment, $choice)
+{
+    switch ($choice) {
+        case 'excerpt':
+            $text = $attachment->post_excerpt;
+            break;
+        case 'title':
+            $text = $attachment->post_title;
+            break;
+        case 'alt_tag':
+            $text = get_post_meta($attachment->ID, '_wp_attachment_image_alt', true);
+            break;
+        case 'content':
+        case 'description':
+        default:
+            $text = $attachment->post_content;
+    }
+
+    return trim(html_entity_decode(wp_strip_all_tags((string) $text), ENT_QUOTES, 'UTF-8'));
+}
+
 function sixs_image_sitemap_generate()
 {
+    $result = null;
+
+    // handle the form BEFORE any output (and without exit, so the admin footer is rendered)
+    if (isset($_POST['submit']) && isset($_POST['nonce']) && wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['nonce'])), 'sixs_image_sitemap_generate')) {
+        $result = sixs_image_sitemap_create();
+    }
 
     echo '<div class="wrap">';
 
     echo '<h2>Simple XML Image Sitemap</h2>';
+
+    if ($result !== null) {
+        switch ($result) {
+            case -1:
+                // An error occurred
+                echo '<div class="notice notice-error"><h2>' . __('Error') . '</h2>';
+                echo '<p>' . __('The image sitemap could not be saved to your wordpress folder.', 'simple-xml-image-sitemap') . '</p>';
+                echo '<p>' . __('Please make sure the folder has the appropriate permissions.', 'simple-xml-image-sitemap') . '</p>';
+                echo '<p>' . __('If you are not able to change those permissions, contact your web host.', 'simple-xml-image-sitemap') . '</p>';
+                echo '</div>';
+                break;
+            case 0:
+                // Nothing to do
+                echo '<div class="notice notice-error"><h2>' . __('Nothing to display', 'simple-xml-image-sitemap') . '</h2>';
+                echo '<p>' . __('No image sitemap was saved, because no images could be found.', 'simple-xml-image-sitemap') . '</p>';
+                echo '</div>';
+                break;
+            default:
+                // A bunch of images were written to the sitemap file
+                $url = home_url('sitemap-images.xml');
+                echo '<div class="notice notice-success">';
+                echo '<h2>' . __('The image sitemap was generated successfully.', 'simple-xml-image-sitemap') . '</h2>';
+                echo '<p>' . __('You can find the file here:', 'simple-xml-image-sitemap') . ' <a href="' . esc_url($url) . '" target="_blank">' . esc_html($url) . '</a></p>';
+                echo '</div>';
+        }
+    }
+
+    $seo_plugin = sixs_active_seo_plugin();
+    if ($seo_plugin !== '') {
+        echo '<div class="notice notice-info inline"><p>' . esc_html(sprintf(
+            /* translators: %s: name of the active SEO plugin */
+            __('Your SEO plugin (%s) already adds images to its own sitemap. A separate image sitemap may not be necessary.', 'simple-xml-image-sitemap'),
+            $seo_plugin
+        )) . '</p></div>';
+    }
+
     echo '<p>' . __('Image sitemaps can be used to inform search engines about the images on your website.', 'simple-xml-image-sitemap') . '</p>';
     echo '<p>' . __('You can create or re-create the sitemap file by clicking the following button.', 'simple-xml-image-sitemap') . '</p>';
 
@@ -95,7 +209,7 @@ function sixs_image_sitemap_generate()
     }
 
     echo '<form method="post" action="">';
-    echo '<input type="submit" class="button-primary" name="submit" value="' . __('Generate Image Sitemap', 'simple-xml-image-sitemap') . '" />';
+    echo '<input type="submit" class="button-primary" name="submit" value="' . esc_attr__('Generate Image Sitemap', 'simple-xml-image-sitemap') . '" />';
     wp_nonce_field('sixs_image_sitemap_generate', 'nonce');
     echo '</form>';
 
@@ -104,274 +218,169 @@ function sixs_image_sitemap_generate()
     echo '<p><a href="options-general.php?page=plugin_sixs">' . __('Settings for XML Image Sitemap', 'simple-xml-image-sitemap') . '</a></p>';
 
     echo '</div>';
-
-
-    if (isset($_POST['submit'])) {
-        if (wp_verify_nonce($_POST['nonce'], 'sixs_image_sitemap_generate')) {
-
-            switch (sixs_image_sitemap_create()) {
-                case -1:
-                    // An error occurred
-                    echo '<div class="notice notice-error"><h2>' . __('Error') . '</h2>';
-                    echo '<p>' . __('The image sitemap could not be saved to your wordpress folder.', 'simple-xml-image-sitemap') . '</p>';
-                    echo '<p>' . __('Please make sure the folder has the appropriate permissions.', 'simple-xml-image-sitemap') . '</p>';
-                    echo '<p>' . __('If you are not able to change those permissions, contact your web host.', 'simple-xml-image-sitemap') . '</p>';
-                    echo '</div>';
-                    break;
-                case 0:
-                    // Nothing to do
-                    echo '<div class="notice notice-error"><h2>' . __('Nothing to display', 'simple-xml-image-sitemap') . '</h2>';
-                    echo '<p>' . __('No image sitemap was saved, because no images could be found.', 'simple-xml-image-sitemap') . '</p>';
-                    echo '</div>';
-                    break;
-                default:
-                    // A bunch of images were written to the sitemap file
-                    // 20170620 - HVV: Changed acc to https://wordpress.org/support/topic/bug-found-and-used-editor-to-fix/
-                    $url = home_url('sitemap-images.xml');
-                    echo '<div class="notice notice-success">';
-                    echo '<h2>' . __('The image sitemap was generated successfully.', 'simple-xml-image-sitemap') . '</h2>';
-                    echo '<p>' . __('You can find the file here:', 'simple-xml-image-sitemap') . ' <a href="' . $url . '" target="_blank">' . $url . '</a></p>';
-                    echo '<p>' . __('You can let Google know about the updated sitemap:', 'simple-xml-image-sitemap') . ' <a href="http://www.google.com/webmasters/sitemaps/ping?sitemap=' . urlencode($url) . '" target="_blank">' . __('Ping Google') . '</a></p>';
-                    echo '</div>';
-                    
-            }
-            exit;
-        }
-    }
 }
 
-
+/**
+ * Creates sitemap-images.xml.
+ * Returns the number of listed pages, 0 if there is nothing to list, -1 if the file can't be written.
+ */
 function sixs_image_sitemap_create()
 {
     global $wpdb;
-    //$posts = $wpdb->get_results("SELECT * FROM $wpdb->posts WHERE post_type<>'revision' AND post_status IN ('publish','inherit') order by post_date DESC");
 
-    //$post_type = ["post", "page", "attachment"];
-    $post_status = ["publish", "inherit"];
+    // all images that are attached to a post/page: ONE query (no per-image queries)
+    $attachments = $wpdb->get_results(
+        "SELECT ID, post_parent, post_title, post_excerpt, post_content
+         FROM {$wpdb->posts}
+         WHERE post_type = 'attachment'
+           AND post_status = 'inherit'
+           AND post_parent <> 0
+           AND post_mime_type LIKE 'image/%'
+         ORDER BY post_date DESC"
+    );
 
-    $include_post_types = get_option('sixs_posttypes_option_name');
-
-    if (!empty($include_post_types)) {
-        array_push($include_post_types, 'attachment');
-        $include_post_types = array_unique($include_post_types);
-    } else {
-        $include_post_types = array("post", "page", "attachment");
-    }
-
-
-    //var_dump($include_post_types);
-
-    //$prepare_posts = $wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_type IN (%s) AND post_status IN (%s) order by post_date DESC", $post_type1, $post_status);
-
-
-    $prepare_posts = $wpdb->prepare("SELECT * FROM $wpdb->posts WHERE post_type IN ('".implode("','",$include_post_types)."') AND post_status IN ('".implode("','",$post_status)."') order by post_date DESC");
-
-
-    $posts = $wpdb->get_results($prepare_posts);
-    //echo $prepare_posts;
-
-    $prepare_thumbs = $wpdb->prepare("SELECT post_name, post_mime_type, guid, post_excerpt, post_title, post_parent FROM wp_posts WHERE post_type IN (%s)", 'attachment');
-    $thumbs = $wpdb->get_results($prepare_thumbs);
-
-    if (empty($posts) && empty($thumbs)) {
-        // Nothing much to do
+    if (empty($attachments)) {
         return 0;
-    } else {
-        $images = array();
-        foreach ($posts as $post) {
-            if ($post->post_type == 'attachment') {
-                if ($post->post_parent != 0) {
-                    $images[$post->post_parent][$post->guid] = 1;
-                }
+    }
+
+    $by_parent = array();
+    foreach ($attachments as $attachment) {
+        $by_parent[(int) $attachment->post_parent][] = $attachment;
+    }
+
+    // published parents of the selected post types (also respects the "Post Types" setting)
+    $parents = get_posts(array(
+        'post__in'         => array_keys($by_parent),
+        'post_type'        => sixs_get_post_types(),
+        'post_status'      => 'publish',
+        'posts_per_page'   => -1,
+        'orderby'          => 'post__in',
+        'no_found_rows'    => true,
+        'suppress_filters' => true,
+    ));
+
+    if (empty($parents)) {
+        return 0;
+    }
+
+    // load all alt texts at once
+    update_meta_cache('post', wp_list_pluck($attachments, 'ID'));
+
+    // read the settings once, not per image
+    $caption_1 = sixs_get_choice('sixs_caption_1_option_name', 'excerpt');
+    $caption_2 = sixs_get_choice('sixs_caption_2_option_name', 'excerpt');
+    $title_1   = sixs_get_choice('sixs_title_1_option_name', 'content');
+    $title_2   = sixs_get_choice('sixs_title_2_option_name', 'content');
+
+    $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
+    $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' . "\n";
+
+    $count = 0;
+
+    foreach ($parents as $parent) {
+        $img = '';
+
+        foreach ($by_parent[$parent->ID] as $attachment) {
+            $image_url = wp_get_attachment_url($attachment->ID);
+
+            if (!$image_url) {
+                continue;
             }
+
+            $img_caption = sixs_attachment_text($attachment, $caption_1);
+            if ($img_caption === '') {
+                $img_caption = sixs_attachment_text($attachment, $caption_2);
+            }
+
+            $img_title = sixs_attachment_text($attachment, $title_1);
+            if ($img_title === '') {
+                $img_title = sixs_attachment_text($attachment, $title_2);
+            }
+
+            $img .= "\t<image:image>\n";
+            $img .= "\t\t<image:loc>" . sixs_escape_xml_entities($image_url) . "</image:loc>\n";
+            if ($img_caption !== '') {
+                $img .= "\t\t<image:caption>" . sixs_escape_xml_entities($img_caption) . "</image:caption>\n"; // text below picture
+            }
+            if ($img_title !== '') {
+                $img .= "\t\t<image:title>" . sixs_escape_xml_entities($img_title) . "</image:title>\n"; // meta data image title
+            }
+            $img .= "\t</image:image>\n";
         }
-        foreach ($thumbs as $post) {
-            if (isset($post->ID)) {
-            $images[$post->ID][$post->guid] = 1;
-            }
-        }
 
-        if (count($images) == 0) {
-            // Looked promising but no cigar after all
-            return 0;
-        } else {
-            $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
-            $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' . "\n";
+        $permalink = get_permalink($parent);
 
-
-            foreach ($images as $k => $v) {
-                unset($imgurls);
-                foreach (array_keys($v) as $imgurl) {
-                    if (is_ssl()) {
-                        $imgurl = str_replace('http://', 'https://', $imgurl);
-                    } else {
-                        $imgurl = str_replace('https://', 'http://', $imgurl);
-                    }
-                    $imgurls[$imgurl] = 1;
-                }
-                $permalink = get_permalink($k);
-                $posttype = get_post_status($k);
-
-                if (!empty($permalink)) {
-                    $img = '';
-
-                    $imgcounter = 0;
-
-                    foreach (array_keys($imgurls) as $imgurl) {
-
-                        //echo $imgurl . '<br>';
-
-                        $guids = $wpdb->get_results("SELECT id, post_name, post_mime_type, guid, post_excerpt, post_title, post_content, post_parent
-									FROM $wpdb->posts
-										 WHERE guid LIKE '" . $imgurl . "' order by post_date DESC"); //" and post_title not in (" . $blacklist . ")";
-
-
-                        foreach ($guids as $guid) {
-
-                            //   var_dump($guid);
-
-                            $skipimages = ["skopje", "pinterest"];
-                            $imgpath = $guid->guid;
-
-                            foreach ($skipimages as $skipimg) {
-                                if (strpos($imgpath, $skipimg)) {
-                                    //  continue;
-                                }
-                            }
-
-                            $current_caption_1 = get_option('sixs_caption_1_option_name');
-                            $current_caption_2 = get_option('sixs_caption_2_option_name');
-                            $current_title_1 = get_option('sixs_title_1_option_name');
-                            $current_title_2 = get_option('sixs_title_2_option_name');
-
-
-                            switch ($current_caption_1[0]) {
-                                case 'content':
-                                    $img_caption = $guid->post_content;
-                                    break;
-                                case 'excerpt':
-                                    $img_caption = $guid->post_excerpt;
-                                    break;
-                                case 'title':
-                                    $img_caption = $guid->post_title;
-                                    break;
-                                case 'description':
-                                    $img_caption = $guid->post_description;
-                                    break;
-                                case 'alt_tag':
-                                    $img_caption = get_post_meta($guid->id, '_wp_attachment_image_alt', TRUE);
-                                    break;
-                                default:
-                                    $img_caption = $guid->post_excerpt;
-                            }
-
-                            if (empty($img_caption)) {
-                                switch ($current_caption_2) {
-                                    case 'content':
-                                        $img_caption = $guid->post_content;
-                                        break;
-                                    case 'excerpt':
-                                        $img_caption = $guid->post_excerpt;
-                                        break;
-                                    case 'title':
-                                        $img_caption = $guid->post_title;
-                                        break;
-                                    case 'description':
-                                        $img_caption = $guid->post_description;
-                                        break;
-                                    case 'alt_tag':
-                                        $img_caption = get_post_meta($guid->id, '_wp_attachment_image_alt', TRUE);
-                                        break;
-                                    default:
-                                        $img_caption = $guid->post_excerpt;
-                                }
-                            }
-
-                            switch ($current_title_1[0]) {
-                                case 'content':
-                                    $img_title = $guid->post_content;
-                                    break;
-                                case 'excerpt':
-                                    $img_title = $guid->post_excerpt;
-                                    break;
-                                case 'title':
-                                    $img_title = $guid->post_title;
-                                    break;
-                                case 'description':
-                                    $img_title = $guid->post_description;
-                                    break;
-                                case 'alt_tag':
-                                    $img_title = get_post_meta($guid->id, '_wp_attachment_image_alt', TRUE);
-                                    break;
-                                default:
-                                    $img_title = $guid->post_content;
-                            }
-
-                            if (empty($img_title)) {
-                                switch ($current_title_2) {
-                                    case 'content':
-                                        $img_title = $guid->post_content;
-                                        break;
-                                    case 'excerpt':
-                                        $img_title = $guid->post_excerpt;
-                                        break;
-                                    case 'title':
-                                        $img_title = $guid->post_title;
-                                        break;
-                                    case 'description':
-                                        $img_title = $guid->post_description;
-                                        break;
-                                    case 'alt_tag':
-                                        $img_title = get_post_meta($guid->id, '_wp_attachment_image_alt', TRUE);
-                                        break;
-                                    default:
-                                        $img_title = $guid->post_content;
-                                }
-                            }
-
-
-                            $meta_img_url = get_post_meta($guid->id, '_wp_attached_file', true);
-
-                            $img .= '       <image:image>' . "\n";
-                            $img .= '       	   <image:loc>' . content_url() . '/uploads/' . $meta_img_url . '</image:loc>' . "\n";
-                            $img .= '       	   <image:caption>' . esc_html($img_caption) . '</image:caption>' . "\n"; // text below picture
-                            $img .= '        	   <image:title>' . esc_html($img_title) . '</image:title>' . "\n"; // meta data image title
-                            $img .= '       </image:image>' . "\n";
-
-                            $imgcounter++;
-
-                        }
-
-                    }
-
-                    if (($posttype == 'publish') && ($imgcounter > 0)) {
-                        $xml .= "<url>\n";
-                        $xml .= "	<loc>" . sixs_escape_xml_entities($permalink) . "</loc>\n";
-                        $xml .= $img;
-                        $xml .= "</url>\n";
-                    }
-                }
-            }
-            $xml .= "</urlset>";
+        if ($img !== '' && !empty($permalink)) {
+            $xml .= "<url>\n";
+            $xml .= "\t<loc>" . sixs_escape_xml_entities($permalink) . "</loc>\n";
+            $xml .= $img;
+            $xml .= "</url>\n";
+            $count++;
         }
     }
 
-    $image_sitemap_url = ABSPATH . 'sitemap-images.xml';
-    if (sixs_is_file_writable(ABSPATH) || sixs_is_file_writable($image_sitemap_url)) {
-        if (file_put_contents($image_sitemap_url, $xml)) {
-            return count($images);
-        }
+    $xml .= "</urlset>\n";
+
+    if ($count === 0) {
+        return 0;
+    }
+
+    $path = sixs_sitemap_path();
+    $writable = file_exists($path) ? is_writable($path) : is_writable(ABSPATH);
+
+    if ($writable && file_put_contents($path, $xml) !== false) {
+        return $count;
     }
 
     // Return an error
     return -1;
 }
 
-$autosave = get_option('sixs_xml_autosave_option_name');
-if ($autosave) {
-    // if Image Sitemap has once been created - automatically update with post save button
-    if (file_exists($_SERVER["DOCUMENT_ROOT"] . '/sitemap-images.xml')) {
-        add_action('save_post', 'sixs_image_sitemap_create');
+/**
+ * Autosave: regenerate the sitemap in the background (once per minute at most),
+ * not on every save_post (which also fires for autosaves, revisions and drafts).
+ */
+function sixs_schedule_sitemap_update()
+{
+    if (!get_option('sixs_xml_autosave_option_name')) {
+        return;
+    }
+
+    // only update a sitemap that has once been created
+    if (!file_exists(sixs_sitemap_path())) {
+        return;
+    }
+
+    if (!wp_next_scheduled('sixs_regenerate_sitemap')) {
+        wp_schedule_single_event(time() + 60, 'sixs_regenerate_sitemap');
     }
 }
 
+function sixs_on_transition_post_status($new_status, $old_status, $post)
+{
+    if ($new_status === 'publish' || $old_status === 'publish') {
+        sixs_schedule_sitemap_update();
+    }
+}
+
+add_action('transition_post_status', 'sixs_on_transition_post_status', 10, 3);
+add_action('add_attachment', 'sixs_schedule_sitemap_update');
+add_action('edit_attachment', 'sixs_schedule_sitemap_update');
+add_action('sixs_regenerate_sitemap', 'sixs_image_sitemap_create');
+
+/**
+ * Announce the image sitemap in the virtual robots.txt, as soon as the file exists
+ * (works with every SEO plugin; has no effect if a physical robots.txt file exists).
+ */
+function sixs_robots_txt($output, $public)
+{
+    $url = home_url('sitemap-images.xml');
+
+    if ($public && file_exists(sixs_sitemap_path()) && strpos($output, $url) === false) {
+        $output = rtrim($output) . "\n\nSitemap: " . esc_url_raw($url) . "\n";
+    }
+
+    return $output;
+}
+
+add_filter('robots_txt', 'sixs_robots_txt', 20, 2);

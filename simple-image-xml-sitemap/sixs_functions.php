@@ -1,15 +1,37 @@
 <?php
 
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+// Sanitize callbacks (were referenced as "sixs_callback" but never defined)
+function sixs_sanitize_autosave($value)
+{
+    return $value ? '1' : '';
+}
+
+function sixs_sanitize_choice($value)
+{
+    if (is_array($value)) {
+        $value = reset($value);
+    }
+
+    return (is_string($value) && in_array($value, sixs_field_choices(), true)) ? array($value) : array();
+}
+
+function sixs_sanitize_posttypes($value)
+{
+    return array_values(array_intersect((array) $value, get_post_types()));
+}
+
 function sixs_register_settings()
 {
-    add_option('sixs_option_name', '');
-
-    register_setting('sixs_options_group', 'sixs_xml_autosave_option_name', 'sixs_callback');
-    register_setting('sixs_options_group', 'sixs_caption_1_option_name', 'sixs_callback');
-    register_setting('sixs_options_group', 'sixs_caption_2_option_name', 'sixs_callback');
-    register_setting('sixs_options_group', 'sixs_title_1_option_name', 'sixs_callback');
-    register_setting('sixs_options_group', 'sixs_title_2_option_name', 'sixs_callback');
-    register_setting('sixs_options_group', 'sixs_posttypes_option_name', 'sixs_callback');
+    register_setting('sixs_options_group', 'sixs_xml_autosave_option_name', array('sanitize_callback' => 'sixs_sanitize_autosave'));
+    register_setting('sixs_options_group', 'sixs_caption_1_option_name', array('sanitize_callback' => 'sixs_sanitize_choice'));
+    register_setting('sixs_options_group', 'sixs_caption_2_option_name', array('sanitize_callback' => 'sixs_sanitize_choice'));
+    register_setting('sixs_options_group', 'sixs_title_1_option_name', array('sanitize_callback' => 'sixs_sanitize_choice'));
+    register_setting('sixs_options_group', 'sixs_title_2_option_name', array('sanitize_callback' => 'sixs_sanitize_choice'));
+    register_setting('sixs_options_group', 'sixs_posttypes_option_name', array('sanitize_callback' => 'sixs_sanitize_posttypes'));
 
     add_option('sixs_xml_autosave_option_name', '1');
     add_option('sixs_title_1_option_name', array('content'));
@@ -27,11 +49,22 @@ function sixs_register_options_page()
 
 add_action('admin_menu', 'sixs_register_options_page');
 
+function sixs_render_select($option_name, $current)
+{
+    ?>
+    <select name="<?php echo esc_attr($option_name); ?>[]" id="<?php echo esc_attr($option_name); ?>">
+        <?php foreach (sixs_field_choices() as $doption) { ?>
+            <option value="<?php echo esc_attr($doption); ?>" <?php selected($doption, $current); ?>><?php echo esc_html($doption); ?></option>
+        <?php } ?>
+    </select>
+    <?php
+}
+
 function sixs_options_page()
 {
     ?>
-    
-    <div>
+
+    <div class="wrap">
         <h2><?= __('Plugin Settings for Simple XML Image Sitemap', 'simple-xml-image-sitemap')?></h2>
         <form method="post" action="options.php">
             <?php settings_fields('sixs_options_group'); ?>
@@ -46,18 +79,10 @@ function sixs_options_page()
                     <li><code>alt tag</code></li>
                 </ul>
             </div>
-            
-            <?php
-            $dropdown_options = ['excerpt', 'content', 'title', 'alt_tag', 'description'];
-            $postypes = get_post_types();
-            $current_caption_1 = get_option('sixs_caption_1_option_name');
-            $current_caption_2 = get_option('sixs_caption_2_option_name');
-            $current_title_1 = get_option('sixs_title_1_option_name');
-            $current_title_2 = get_option('sixs_title_2_option_name');
-            $current_ptype = get_option('sixs_posttypes_option_name');
 
-            //echo 'current:</br>';
-            //var_dump($current_ptype);
+            <?php
+            $postypes = get_post_types();
+            $current_ptype = (array) get_option('sixs_posttypes_option_name');
             ?>
             <table>
                 <tr valign="top">
@@ -71,62 +96,22 @@ function sixs_options_page()
 
                 <tr valign="top">
                     <th scope="row"><label for="sixs_caption_1_option_name"><?=__('Caption', 'simple-xml-image-sitemap')?> 1:</label></th>
-                    <td>
-                        <select name="sixs_caption_1_option_name[]" id="sixs_caption_1_option_name">
-                            <?php
-                            foreach ($dropdown_options as $doption) {
-                                $selected = (($doption === $current_caption_1[0]) ? 'selected' : '');
-                                ?>
-                                <option value="<?= $doption ?>" <?php echo $selected; ?>><?= $doption ?></option>
-                                <?php
-                            }
-                            ?>
-                        </select>
-                    </td>
+                    <td><?php sixs_render_select('sixs_caption_1_option_name', sixs_get_choice('sixs_caption_1_option_name', 'excerpt')); ?></td>
 
                     <th scope="row"><label for="sixs_caption_2_option_name"><?=__('Caption', 'simple-xml-image-sitemap')?> 2:</label></th>
                     <td>
-                        <select name="sixs_caption_2_option_name[]" id="sixs_caption_2_option_name">
-                            <?php
-                            foreach ($dropdown_options as $doption) {
-                                $selected = (($doption === $current_caption_2[0]) ? 'selected' : '');
-                                ?>
-                                <option value="<?= $doption ?>" <?php echo $selected; ?>><?= $doption ?></option>
-                                <?php
-                            }
-                            ?>
-                        </select>
+                        <?php sixs_render_select('sixs_caption_2_option_name', sixs_get_choice('sixs_caption_2_option_name', 'excerpt')); ?>
                         <i>(<?= __('If Caption is empty', 'simple-xml-image-sitemap')?>)</i>
                     </td>
                 </tr>
 
                 <tr valign="top">
                     <th scope="row"><label for="sixs_title_1_option_name"><?=__('Title', 'simple-xml-image-sitemap')?> 1:</label></th>
-                    <td>
-                        <select name="sixs_title_1_option_name[]" id="sixs_title_1_option_name">
-                            <?php
-                            foreach ($dropdown_options as $doption) {
-                                $selected = (($doption === $current_title_1[0]) ? 'selected' : '');
-                                ?>
-                                <option value="<?= $doption ?>" <?php echo $selected; ?>><?= $doption ?></option>
-                                <?php
-                            }
-                            ?>
-                        </select>
-                    </td>
+                    <td><?php sixs_render_select('sixs_title_1_option_name', sixs_get_choice('sixs_title_1_option_name', 'content')); ?></td>
 
                     <th scope="row"><label for="sixs_title_2_option_name"><?=__('Title', 'simple-xml-image-sitemap')?> 2:</label></th>
                     <td>
-                        <select name="sixs_title_2_option_name[]" id="sixs_title_2_option_name">
-                            <?php
-                            foreach ($dropdown_options as $doption) {
-                                $selected = (($doption === $current_title_2[0]) ? 'selected' : '');
-                                ?>
-                                <option value="<?= $doption ?>" <?php echo $selected; ?>><?= $doption ?></option>
-                                <?php
-                            }
-                            ?>
-                        </select>
+                        <?php sixs_render_select('sixs_title_2_option_name', sixs_get_choice('sixs_title_2_option_name', 'content')); ?>
                         <i>(<?= __('If Title is empty', 'simple-xml-image-sitemap')?>)</i>
                     </td>
                 </tr>
@@ -134,26 +119,17 @@ function sixs_options_page()
                     <th scope="row"><label for="sixs_posttypes_option_name">Post Types</label></th>
                     <td>
                         <select name="sixs_posttypes_option_name[]" id="sixs_posttypes_option_name" multiple>
-                            <?php
-                            foreach ($postypes as $ptype) {
-                                $selected = (in_array($ptype, $current_ptype) ? 'selected' : '');
-                                ?>
-                                <option value="<?= $ptype ?>" <?php echo $selected; //selected( get_option( 'sixs_xml_dropdown_option_name' ), $doption ); ?>><?= $ptype ?></option>
-                                <?php
-                            }
-                            ?>
+                            <?php foreach ($postypes as $ptype) { ?>
+                                <option value="<?php echo esc_attr($ptype); ?>" <?php selected(in_array($ptype, $current_ptype, true)); ?>><?php echo esc_html($ptype); ?></option>
+                            <?php } ?>
                         </select>
                     </td>
                 </tr>
 
             </table>
 
-            <?php
-            wp_nonce_field('sixs_plugin_settings', 'nonce');
-            submit_button();
-            ?>
+            <?php submit_button(); ?>
         </form>
     </div>
     <?php
 }
-

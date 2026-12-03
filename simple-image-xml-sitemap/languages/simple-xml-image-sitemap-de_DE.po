@@ -175,3 +175,6 @@ msgstr "Sofern der Titel leer ist"
 
 #~ msgid "Tools"
 #~ msgstr "Werkzeuge"
+
+msgid "Your SEO plugin (%s) already adds images to its own sitemap. A separate image sitemap may not be necessary."
+msgstr "Dein SEO-Plugin (%s) nimmt Bilder bereits in seine eigene Sitemap auf. Eine separate Bildsitemap ist eventuell nicht nötig."

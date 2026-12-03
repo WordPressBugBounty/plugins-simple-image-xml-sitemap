@@ -2,8 +2,8 @@
 Contributors: blapps
 Tags: google image sitemaps, xml image sitemap, advanced custom fields
 Requires at least: 4.0
-Tested up to: 6.6
-Stable tag: 3.5
+Tested up to: 7.2
+Stable tag: 3.6
 License: GPL-2.0+
 License URI: http://www.gnu.org/licenses/gpl-2.0.txt
 
@@ -67,6 +67,20 @@ The sitemap is stored as sitemap-images.xml in the Wordpress folder of your webs
 This is most likely caused by the fact that you do not have write permission on the website webroot. Use chmod to set the necessary permissions. Do NOT set that to 0777, unless you know what you are doing.
 
 == Changelog ==
+
+= 3.6 =
+* Fix: SQL queries are no longer built from image URLs (SQL injection / broken query with apostrophes in file names), table prefix is respected
+* Fix: images are loaded with one query instead of one query per image (much faster); only images (no PDFs etc.) are listed
+* Fix: the "Post Types" setting is now respected
+* Fix: second caption/title fallback and "description" field now work
+* Fix: image URLs are taken from the media library (wp_get_attachment_url)
+* Fix: automatic update runs in the background and only for published content/attachments (not on autosaves, revisions and drafts)
+* Fix: no more chmod on the WordPress folder
+* Fix: missing sanitize callbacks for the settings, settings page errors with empty options
+* Fix: admin page is no longer cut off after generating the sitemap
+* Removed the Google ping link (the ping endpoint was shut down by Google)
+* New: notice if Rank Math, Yoast SEO or All in One SEO is active (they already add images to their own sitemap)
+* New: the image sitemap is added to the (virtual) robots.txt as soon as the file exists
 
 = 3.5 =
 * Ready for WP 6.6
